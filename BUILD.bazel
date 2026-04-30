@@ -2,6 +2,7 @@
 
 load("@gazelle//:def.bzl", "gazelle")
 load("@rules_jvm_external//:defs.bzl", "java_export", "maven_bom")
+load("@rules_multirun//:defs.bzl", "multirun")
 
 exports_files(
     [
@@ -24,17 +25,26 @@ gazelle(
     gazelle = "@multitool//tools/gazelle",
 )
 
-# To export the file, run:
-#
-# `bazel run //:example-export.publish --define "maven_repo=file://$(pwd)/repository"`
-#
-# GPG signing will be enabled if you also define `gpg_sign=true`, `maven_user`, and
-# `maven_password`
-
 maven_bom(
     name = "bom",
     java_exports = [
         "//src/main/kotlin/com/nav/testdatabases/core:export",
     ],
     maven_coordinates = "com.nav.testdatabases:testdatabases-bom:0.0.1-SNAPSHOT",
+)
+
+# To export the file, run:
+#
+# `bazel run //:publish --define "maven_repo=file://$(pwd)/repository"`
+#
+# GPG signing will be enabled if you also define `gpg_sign=true`, `maven_user`, and
+# `maven_password`
+
+multirun(
+    name = "publish",
+    commands = [
+        "//src/main/kotlin/com/nav/testdatabases/core:export.publish",
+        ":bom.publish",
+    ],
+    jobs = 0,  # Set to 0 to run in parallel, defaults to sequential
 )
