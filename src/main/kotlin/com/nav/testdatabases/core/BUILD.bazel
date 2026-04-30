@@ -1,0 +1,47 @@
+load("@contrib_rules_jvm//java:defs.bzl", "java_library")
+load("@rules_jvm_external//:defs.bzl", "artifact", "java_export")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+kt_jvm_library(
+    name = "core",
+    srcs = glob(["*.kt"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        artifact("com.squareup.okio:okio-jvm"),
+        artifact("jakarta.inject:jakarta.inject-api"),
+        artifact("org.postgresql:postgresql"),
+
+        #
+        #         artifact("app.cash.wisp:wisp-config"),
+        #         artifact("app.cash.wisp:wisp-deployment"),
+        #         artifact("ch.qos.logback.contrib:logback-jackson"),
+        #         artifact("ch.qos.logback.contrib:logback-json-classic"),
+        #         artifact("com.google.code.gson:gson"),
+        #         artifact("com.google.guava:guava"),
+        #         artifact("com.google.inject:guice"),
+        #         artifact("com.squareup.misk:misk"),
+        #         artifact("com.squareup.misk:misk-actions"),
+        #         artifact("com.squareup.misk:misk-api"),
+        #         artifact("com.squareup.misk:misk-clustering"),
+        #         artifact("com.squareup.misk:misk-config"),
+        #         artifact("com.squareup.misk:misk-core"),
+        #         artifact("com.squareup.misk:misk-cron"),
+        #         artifact("com.squareup.misk:misk-inject"),
+        #         artifact("com.squareup.misk:misk-metrics"),
+        #         artifact("com.squareup.misk:misk-prometheus"),
+        #         artifact("com.squareup.okhttp3:okhttp-jvm"),
+        #         artifact("com.squareup.retrofit2:converter-gson"),
+        #         artifact("jakarta.inject:jakarta.inject-api"),
+    ],
+)
+
+java_export(
+    name = "export",
+    maven_coordinates = "com.nav.testdatabases:testdatabases-core:0.0.1-SNAPSHOT",
+    visibility = [
+        "//:__pkg__",
+    ],
+    runtime_deps = [
+        ":core",
+    ],
+)
