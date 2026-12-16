@@ -1,0 +1,6 @@
+.cache
+.devcontainer
+.direnv
+.github
+.idea
+.out
