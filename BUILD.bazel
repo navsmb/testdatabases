@@ -1,6 +1,9 @@
 """Targets in the repository root"""
 
 load("@gazelle//:def.bzl", "gazelle")
+load("@rules_jvm_external//:defs.bzl", "maven_bom")
+load("@rules_multirun//:defs.bzl", "multirun")
+load("//tools:versions.bzl", "TESTDATABASES_VERSION")
 
 exports_files(
     [
@@ -21,4 +24,33 @@ gazelle(
         ]),
     },
     gazelle = "@multitool//tools/gazelle",
+)
+
+maven_bom(
+    name = "bom",
+    bom_pom_template = "//tools:bom_pom_template.xml",
+    java_exports = [
+        "//src/main/kotlin/com/nav/testdatabases/api:export",
+        "//src/main/kotlin/com/nav/testdatabases/core:export",
+        "//src/main/kotlin/com/nav/testdatabases/flyway:export",
+    ],
+    maven_coordinates = "com.nav.testdatabases:testdatabases-bom:%s" % TESTDATABASES_VERSION,
+)
+
+# To export the file, run:
+#
+# `bazel run //:publish --define "maven_repo=file://$(pwd)/repository"`
+#
+# GPG signing will be enabled if you also define `gpg_sign=true`, `maven_user`, and
+# `maven_password`
+
+multirun(
+    name = "publish",
+    commands = [
+        "//src/main/kotlin/com/nav/testdatabases/api:export.publish",
+        "//src/main/kotlin/com/nav/testdatabases/core:export.publish",
+        "//src/main/kotlin/com/nav/testdatabases/flyway:export.publish",
+        ":bom.publish",
+    ],
+    # parallel publishers race writing maven-metadata.xml and fail the publish
 )
