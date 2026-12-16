@@ -6,7 +6,6 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.util.*
-import javax.sql.DataSource
 import kotlin.random.Random
 import org.checkerframework.checker.tainting.qual.Untainted
 import org.postgresql.util.PSQLException
@@ -16,10 +15,15 @@ class TestDbProviderImpl
 constructor(private val dataSourceFactory: DataSourceFactory, private val migrator: Migrator) :
     TestDbProvider {
   override fun createTestDb(config: TestDbConfig): DbInstance {
-    val adminUser: DataSource =
-        dataSourceFactory.get(config.adminUser, config.dbHostname, config.systemDatabaseName)
+    val adminDatasource =
+        dataSourceFactory.get(
+            config.adminUser,
+            config.dbHost,
+            config.dbPort,
+            config.systemDatabaseName,
+        )
     try {
-      adminUser.connection.use { adminConn ->
+      adminDatasource.connection.use { adminConn ->
 
         // Create the users that will migrate the db and be used for tests
         ensureUserExists(adminConn, config.migrationUser)
@@ -27,19 +31,22 @@ constructor(private val dataSourceFactory: DataSourceFactory, private val migrat
 
         // determine the template name and ensure it exists
         val templateName = getTemplateName(config.hashLength)
-        ensureTemplateDbExists(adminConn, config.migrationUser, templateName, config.dbHostname)
+        ensureTemplateDbExists(
+            adminConn,
+            config.migrationUser,
+            templateName,
+            config.dbHost,
+            config.dbPort,
+        )
 
         // create the test db
-        val testDbOwner: DbUser =
-            if (config.testUserOwnsTestDb) config.testUser else config.migrationUser
-        val testDbName = createTestDbInstance(adminConn, testDbOwner.username, templateName)
+        val testDbName =
+            createTestDbInstance(adminConn, config.migrationUser.username, templateName)
 
         // provide the datasource for tests
-        return DbInstance(
-            config,
-            dataSourceFactory.get(testDbOwner, config.dbHostname, testDbName),
-            testDbName,
-        )
+        val testDatasource =
+            dataSourceFactory.get(config.testUser, config.dbHost, config.dbPort, testDbName)
+        return DbInstance(config, testDatasource, testDbName)
       }
     } catch (e: SQLException) {
       throw RuntimeException(e)
@@ -47,14 +54,16 @@ constructor(private val dataSourceFactory: DataSourceFactory, private val migrat
   }
 
   override fun dropTestDBInstance(instance: DbInstance) {
-    val adminUser: DataSource =
+    val dbConfig = instance.config
+    val adminDatasource =
         dataSourceFactory.get(
-            instance.config.adminUser,
-            instance.config.dbHostname,
-            instance.config.systemDatabaseName,
+            dbConfig.adminUser,
+            dbConfig.dbHost,
+            dbConfig.dbPort,
+            dbConfig.systemDatabaseName,
         )
     try {
-      adminUser.connection.use { conn ->
+      adminDatasource.connection.use { conn ->
         conn.createStatement().use { stmt ->
           stmt.execute("DROP DATABASE IF EXISTS \"${instance.dbName}\"")
         }
@@ -75,49 +84,50 @@ constructor(private val dataSourceFactory: DataSourceFactory, private val migrat
    */
   @Throws(SQLException::class)
   private fun ensureUserExists(adminConn: Connection, user: DbUser) {
-    withAdvisoryLock(
-        adminConn,
-        TEST_DB_USER_ADVISORY_LOCK_ID,
-        SQLRunnable {
-          val roleExists: Boolean
-          val query = "SELECT EXISTS (SELECT from pg_catalog.pg_roles WHERE rolname = ?)"
-          adminConn.prepareStatement(query).use { ps ->
+    withAdvisoryLock(adminConn, TEST_DB_USER_ADVISORY_LOCK_ID) {
+      val roleExists: Boolean
+      adminConn
+          .prepareStatement("SELECT EXISTS (SELECT from pg_catalog.pg_roles WHERE rolname = ?)")
+          .use { ps ->
             ps.setString(1, user.username)
             ps.execute()
-            val rs: ResultSet = ps.resultSet
-            if (!rs.next()) {
-              throw RuntimeException("no result from existence check")
-            }
-            roleExists = rs.getBoolean(1)
-            if (rs.next()) {
-              throw RuntimeException("should be exactly one result")
-            }
+            roleExists = booleanOrThrow(ps.resultSet)
           }
-          if (!roleExists) { // role does not exist, create it
-            try {
-              adminConn.createStatement().use { stmt ->
-                stmt.execute("CREATE ROLE \"${user.username}\"")
-              }
-            } catch (e: PSQLException) {
-              if (
-                  PSQL_DUPLICATE_OBJECT_SQL_STATE == e.sqlState &&
-                      null != e.serverErrorMessage &&
-                      "CreateRole" == e.serverErrorMessage!!.routine
-              ) {
-                // role was created by another concurrent run of TestDBProvider,
-                // we can assume that one is good and use it.
-                return@SQLRunnable
-              }
-              throw RuntimeException(e)
-            }
-            adminConn.createStatement().use { stmt ->
-              stmt.execute(
-                  "ALTER ROLE \"${user.username}\" WITH LOGIN PASSWORD '${user.password}' ${user.roles}"
-              )
-            }
+      if (!roleExists) { // role does not exist, create it
+        try {
+          adminConn.createStatement().use { stmt ->
+            stmt.execute("CREATE ROLE \"${user.username}\"")
           }
-        },
-    )
+        } catch (e: PSQLException) {
+          if (
+              PSQL_DUPLICATE_OBJECT_SQL_STATE == e.sqlState &&
+                  null != e.serverErrorMessage &&
+                  "CreateRole" == e.serverErrorMessage!!.routine
+          ) {
+            // role was created by another concurrent run of TestDBProvider,
+            // we can assume that one is good and use it.
+            return@withAdvisoryLock
+          }
+          throw RuntimeException(e)
+        }
+        adminConn.createStatement().use { stmt ->
+          stmt.execute(
+              "ALTER ROLE \"${user.username}\" WITH LOGIN PASSWORD '${user.password}' ${user.roles}"
+          )
+        }
+      }
+    }
+  }
+
+  private fun booleanOrThrow(resultSet: ResultSet): Boolean {
+    if (!resultSet.next()) {
+      throw RuntimeException("no result from existence check")
+    }
+    val booleanResult = resultSet.getBoolean(1)
+    if (resultSet.next()) {
+      throw RuntimeException("should be exactly one result")
+    }
+    return booleanResult
   }
 
   /**
@@ -127,7 +137,7 @@ constructor(private val dataSourceFactory: DataSourceFactory, private val migrat
    */
   private fun getTemplateName(hashLength: Int): String {
     val hash = migrator.hash()
-    return String.format("testdb_template_%s", hash.substring(0, hashLength))
+    return "testdb_template_${hash.substring(0, hashLength)}"
   }
 
   /**
@@ -144,48 +154,40 @@ constructor(private val dataSourceFactory: DataSourceFactory, private val migrat
       adminConn: Connection,
       user: DbUser,
       databaseName: String,
-      dbHostname: String,
+      dbHost: String,
+      dbPort: Int,
   ) {
-    try {
-      withAdvisoryLock(
-          adminConn,
-          TEMPLATE_DB_ADVISORY_LOCK_ID,
-      ) {
-        val templateExists: Boolean
-        var query =
-            "SELECT EXISTS (SELECT FROM pg_database WHERE datname = ? AND datistemplate = true)"
-        adminConn.prepareStatement(query).use { ps ->
-          ps.setString(1, databaseName)
-          ps.execute()
-          val rs: ResultSet = ps.resultSet
-          if (!rs.next()) {
-            throw RuntimeException("no result from existence check")
-          }
-          templateExists = rs.getBoolean(1)
-          if (rs.next()) {
-            throw RuntimeException("should be exactly one result")
-          }
-        }
-        if (!templateExists) {
-          adminConn.createStatement().use { stmt ->
-            stmt.execute(String.format("DROP DATABASE IF EXISTS \"%s\"", databaseName))
-          }
-          adminConn.createStatement().use { stmt ->
-            stmt.execute("CREATE DATABASE \"${databaseName}\" OWNER \"${user.username}\"")
-          }
-          val migrationDataSource: DataSource =
-              dataSourceFactory.get(user, dbHostname, databaseName)
-
-          migrator.migrate(migrationDataSource)
-          query = "UPDATE pg_database SET datistemplate = true WHERE datname = ?"
-          adminConn.prepareStatement(query).use { ps ->
+    withAdvisoryLock(
+        adminConn,
+        TEMPLATE_DB_ADVISORY_LOCK_ID,
+    ) {
+      val templateExists: Boolean
+      adminConn
+          .prepareStatement(
+              "SELECT EXISTS (SELECT FROM pg_database WHERE datname = ? AND datistemplate = true)"
+          )
+          .use { ps ->
             ps.setString(1, databaseName)
-            ps.executeUpdate()
+            ps.execute()
+            templateExists = booleanOrThrow(ps.resultSet)
           }
+      if (!templateExists) {
+        adminConn.createStatement().use { stmt ->
+          stmt.execute("DROP DATABASE IF EXISTS \"$databaseName\"")
         }
+        adminConn.createStatement().use { stmt ->
+          stmt.execute("CREATE DATABASE \"${databaseName}\" OWNER \"${user.username}\"")
+        }
+        val migrationDataSource = dataSourceFactory.get(user, dbHost, dbPort, databaseName)
+
+        migrator.migrate(migrationDataSource)
+        adminConn
+            .prepareStatement("UPDATE pg_database SET datistemplate = true WHERE datname = ?")
+            .use { ps ->
+              ps.setString(1, databaseName)
+              ps.executeUpdate()
+            }
       }
-    } catch (e: SQLException) {
-      throw e
     }
   }
 
@@ -214,28 +216,22 @@ constructor(private val dataSourceFactory: DataSourceFactory, private val migrat
     return instanceName
   }
 
-  fun interface SQLRunnable {
-    @Throws(SQLException::class) fun run()
-  }
-
   @Throws(SQLException::class)
-  private fun withAdvisoryLock(adminConn: Connection, lockId: Int, runnable: SQLRunnable) {
+  private fun withAdvisoryLock(adminConn: Connection, lockId: Int, runnable: () -> Unit) {
     try {
-      adminConn.createStatement().use { stmt ->
-        stmt.execute(String.format("SELECT pg_advisory_lock(%d)", lockId))
-        runnable.run()
-      }
+      adminConn.createStatement().use { stmt -> stmt.execute("SELECT pg_advisory_lock(${lockId})") }
+      runnable()
     } finally {
       adminConn.createStatement().use { stmt ->
-        stmt.execute(String.format("SELECT pg_advisory_unlock(%d)", lockId))
+        stmt.execute("SELECT pg_advisory_unlock(${lockId})")
       }
     }
   }
 
   companion object {
     // advisory lock IDs are used to ensure no competition for some DB operations that only need to
-    // run once across
-    // multiple test processes, and could otherwise fail the db setup and therefore the test suites
+    // run once across multiple test processes, and could otherwise fail the db setup and therefore
+    // the test suites
     private const val TEMPLATE_DB_ADVISORY_LOCK_ID = 12345
     private const val TEST_DB_USER_ADVISORY_LOCK_ID = 54321
 

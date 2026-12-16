@@ -1,0 +1,26 @@
+load("@contrib_rules_jvm//java:defs.bzl", "JUNIT5_DEPS", "java_junit5_test")
+load("@rules_jvm_external//:defs.bzl", "artifact")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+
+kt_jvm_library(
+    name = "test_lib",
+    testonly = True,
+    srcs = glob(["kotlin/**/*.kt"]),
+    resources = glob(["resources/**"]),
+    visibility = ["//visibility:private"],
+    deps = [
+        "//src/main/kotlin/com/nav/testdatabases/api",
+        "//src/main/kotlin/com/nav/testdatabases/core",
+        "//src/main/kotlin/com/nav/testdatabases/flyway",
+        artifact("org.assertj:assertj-core"),
+        artifact("org.junit.jupiter:junit-jupiter"),
+        artifact("org.testcontainers:testcontainers-postgresql"),
+    ],
+)
+
+java_junit5_test(
+    name = "core_integration_test",
+    size = "medium",
+    test_class = "com.nav.testdatabases.core.TestDbProviderImplTest",
+    runtime_deps = [":test_lib"] + JUNIT5_DEPS,
+)

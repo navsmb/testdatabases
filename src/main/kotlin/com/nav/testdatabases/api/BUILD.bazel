@@ -1,13 +1,7 @@
-load("@rules_jvm_external//:defs.bzl", "artifact")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 
 kt_jvm_library(
     name = "api",
     srcs = glob(["*.kt"]),
     visibility = ["//visibility:public"],
-    deps = [
-        artifact("com.squareup.okio:okio-jvm"),
-        artifact("jakarta.inject:jakarta.inject-api"),
-        artifact("org.postgresql:postgresql"),
-    ],
 )
