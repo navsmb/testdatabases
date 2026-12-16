@@ -1,5 +1,12 @@
 package com.nav.testdatabases.api
 
+/**
+ * Server and credentials for test databases.
+ *
+ * [testUser] is created on the server and owns and connects to the test database. [migrationUser]
+ * runs the migrations and defaults to the test user; when set to a distinct user it owns everything
+ * the migrations create, and the migrations are then responsible for granting the test user access.
+ */
 data class TestDbConfig
 @JvmOverloads
 constructor(

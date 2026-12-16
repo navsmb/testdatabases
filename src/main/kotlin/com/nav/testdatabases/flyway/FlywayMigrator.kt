@@ -11,6 +11,10 @@ import org.flywaydb.core.api.configuration.ClassicConfiguration
 import org.flywaydb.core.api.migration.JavaMigration
 import org.flywaydb.core.internal.scanner.Scanner
 
+/**
+ * Migrates with the injected [Flyway] configuration; [hash] covers the SQL migration resources'
+ * contents.
+ */
 class FlywayMigrator @Inject constructor(private val flyway: Flyway) : Migrator {
   override fun migrate(dataSource: DataSource) {
     // copy the injected configuration rather than mutate it; each migration targets a
