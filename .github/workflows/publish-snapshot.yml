@@ -1,0 +1,45 @@
+# A merge to main publishes a snapshot to the Central Portal snapshot repository.
+# The version in tools/versions.bzl is maintained at a -SNAPSHOT value by the
+# release workflow; it is published exactly as it stands.
+name: publish-snapshot
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# shares the 'publish' concurrency group with the release workflow so overlapping
+# publishes cannot interleave at the portal
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish-snapshot:
+    runs-on: ubuntu-latest
+    env:
+      MAVEN_USER: ${{ secrets.CENTRAL_USERNAME }}
+      MAVEN_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-bazelisk's cache save is fatal on the cache service's 400 responses,
+      # so install the binary directly instead
+      - name: Install bazelisk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfLo "$HOME/.local/bin/bazel" https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          chmod +x "$HOME/.local/bin/bazel"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify snapshot version
+        run: |
+          grep -qE '^TESTDATABASES_VERSION = "[^"]+-SNAPSHOT"' tools/versions.bzl || {
+            echo "tools/versions.bzl is not at a -SNAPSHOT version; cut a release first" >&2
+            exit 1
+          }
+
+      - name: Publish snapshot
+        run: bazel run //:publish --define "maven_repo=https://central.sonatype.com/repository/maven-snapshots/"

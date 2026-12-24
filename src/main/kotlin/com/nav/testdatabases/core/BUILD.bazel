@@ -1,0 +1,36 @@
+load("@rules_jvm_external//:defs.bzl", "artifact", "java_export")
+load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
+load("//tools:versions.bzl", "TESTDATABASES_VERSION")
+
+kt_jvm_library(
+    name = "core",
+    srcs = glob(["*.kt"]),
+    visibility = ["//visibility:public"],
+    # api types appear in core's public signatures, so api is exported (compile scope in the pom)
+    exports = [
+        "//src/main/kotlin/com/nav/testdatabases/api:export",
+    ],
+    deps = [
+        "//src/main/kotlin/com/nav/testdatabases/api:export",
+        artifact("jakarta.inject:jakarta.inject-api"),
+        artifact("org.jetbrains.kotlin:kotlin-stdlib"),
+        artifact("org.postgresql:postgresql"),
+    ],
+)
+
+java_export(
+    name = "export",
+    excluded_workspaces = {
+        "com_google_protobuf": None,
+        "protobuf": None,
+        "rules_kotlin": None,
+    },
+    maven_coordinates = "com.nav.testdatabases:testdatabases-core:%s" % TESTDATABASES_VERSION,
+    pom_template = "//tools:pom_template.xml",
+    visibility = [
+        "//:__pkg__",
+    ],
+    exports = [
+        ":core",
+    ],
+)

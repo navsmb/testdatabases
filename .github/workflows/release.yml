@@ -1,0 +1,92 @@
+# A manual run publishes a real version to Maven Central as a signed bundle, then
+# moves main to the next snapshot version.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. 0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  # pushes the release commit and tag, then the next-snapshot commit
+  contents: write
+
+# shares the 'publish' concurrency group with the snapshot workflow so overlapping
+# publishes cannot interleave at the portal
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      MAVEN_USER: ${{ secrets.CENTRAL_USERNAME }}
+      MAVEN_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-bazelisk's cache save is fatal on the cache service's 400 responses,
+      # so install the binary directly instead
+      - name: Install bazelisk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfLo "$HOME/.local/bin/bazel" https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          chmod +x "$HOME/.local/bin/bazel"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # release commits are attributed to whoever dispatched the workflow
+      - name: Configure git identity
+        run: |
+          git config user.name "${{ github.event.sender.login }}"
+          git config user.email "${{ github.event.sender.id }}+${{ github.event.sender.login }}@users.noreply.github.com"
+
+      - name: Stamp release version
+        run: |
+          cat > tools/versions.bzl <<EOF
+          """Single source of truth for the version stamped on published artifacts."""
+
+          TESTDATABASES_VERSION = "${{ inputs.version }}"
+          EOF
+          cat tools/versions.bzl
+
+      - name: Import signing key
+        run: echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import
+
+      - name: Publish release bundle
+        run: |
+          bazel run //:publish --define "maven_repo=file://$(pwd)/repository" --define gpg_sign=true
+          cd repository
+          zip --quiet -r "../testdatabases-${{ inputs.version }}.zip" .
+
+      - name: Upload release bundle
+        run: |
+          token=$(printf '%s:%s' "${MAVEN_USER}" "${MAVEN_PASSWORD}" | base64)
+          curl --fail-with-body --request POST \
+            --header "Authorization: Bearer ${token}" \
+            --form "bundle=@testdatabases-${{ inputs.version }}.zip" \
+            "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC&name=testdatabases-${{ inputs.version }}"
+
+      - name: Commit and tag release
+        run: |
+          git add tools/versions.bzl
+          git commit -m "release ${{ inputs.version }}"
+          git tag "v${{ inputs.version }}"
+          git push origin "v${{ inputs.version }}"
+          git push
+
+      - name: Begin next snapshot
+        run: |
+          IFS='.' read -r major minor patch <<< "${{ inputs.version }}"
+          next="${major}.${minor}.$((patch + 1))-SNAPSHOT"
+          cat > tools/versions.bzl <<EOF
+          """Single source of truth for the version stamped on published artifacts."""
+
+          TESTDATABASES_VERSION = "${next}"
+          EOF
+          git add tools/versions.bzl
+          git commit -m "begin ${next}"
+          git push

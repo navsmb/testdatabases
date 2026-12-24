@@ -1,0 +1,41 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-bazelisk's cache save is fatal on the cache service's 400 responses,
+      # so install the binary directly instead
+      - name: Install bazelisk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSfLo "$HOME/.local/bin/bazel" https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          chmod +x "$HOME/.local/bin/bazel"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: bazel build //...
+
+      - name: Test
+        run: bazel test //... --test_output=errors
+
+      - name: Lint
+        run: bazel build --config=lint //...
+
+      - name: Check formatting
+        # absolute paths, because bazel run changes the tool's working directory;
+        # the repo root bazel-* symlinks are excluded on purpose
+        run: >
+          bazel run @buildifier_prebuilt//:buildifier --
+          -mode=check -lint=warn -r
+          "$PWD/MODULE.bazel" "$PWD/BUILD.bazel" "$PWD/tools" "$PWD/src"
